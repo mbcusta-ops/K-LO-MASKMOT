@@ -1,0 +1,230 @@
+{
+  "notes": [
+    {
+      "id": 290820057,
+      "text": "Kullanıcının adı Mahmut.",
+      "tag": "kullanıcı",
+      "at": "2026-11-21 22:53"
+    },
+    {
+      "id": 810306664,
+      "text": "otomatik test notu",
+      "tag": "",
+      "at": "2026-11-27 23:11"
+    }
+  ],
+  "reminders": [],
+  "stats": {
+    "launches": 54,
+    "missions": 33,
+    "tool_calls": 181,
+    "voice_commands": 2,
+    "spoken_replies": 71,
+    "teleports": 87,
+    "games": 121,
+    "rests": 65,
+    "pettings": 5,
+    "focus_minutes": 0,
+    "windows_seen": [],
+    "first_seen": "2026-11-21 19:14",
+    "last_seen": "2026-11-28 01:30",
+    "requests": 126,
+    "tokens_in": 1058214,
+    "tokens_out": 23392,
+    "models_used": {
+      "deepseek-v4.1-flash": 74,
+      "auto": 44,
+      "gemma-4-31b": 7,
+      "glm-5.3": 1
+    },
+    "shows": 90,
+    "memes": 87
+  },
+  "focus": {
+    "started_at": 0.0,
+    "minutes": 1,
+    "completed": 0
+  },
+  "chat": [
+    {
+      "tag": "tool",
+      "text": "⚙ K dir_list {\"path\": \"D:\\\\Downloads\\\\GTA.6.Recomp-InsaneRamZes\"}"
+    },
+    {
+      "tag": "tool",
+      "text": "⚙ K dir_list {\"path\": \"D:\\\\Downloads\\\\GTA.6.Recomp-InsaneRamZes\\\\Game\"}"
+    },
+    {
+      "tag": "tool",
+      "text": "⚙ K dir_list {\"path\": \"D:\\\\Downloads\\\\GTA.6.Recomp-InsaneRamZes\\\\Launcher\"}"
+    },
+    {
+      "tag": "kilo",
+      "text": "Tahminimce GTA VI'nın PC için geliştirilmiş gayri resmi bir \"recompiled\" versiyonunu veya gelişmiş bir mod paketini çalıştırmaya çalışıyoruz. Klasör yapısında devasa `.rpf` dosyaları, `game_scarlett_master.exe` ve özel bir launcher (`victory-3d-rtx-pareto-residency.exe`) olması buna işaret ediyor.\n\nMuhtemelen bu oyunu optimize etmek, RTX özelliklerini aktifleştirmek veya direkt olarak başlatmak istiyoruz. Ne dersin Mahmut, düğmeye basalım mı?"
+    },
+    {
+      "tag": "user",
+      "text": "evet oyun 15 fps çalışıyor sence yapabilirmiyiz"
+    },
+    {
+      "tag": "kilo",
+      "text": "Yapabiliriz Mahmut. 15 FPS başlangıç için kötü değil ama optimize edilmesi lazım. Öncelikle sistem kaynaklarını nasıl kullandığına bakmam gerekiyor.\n\nSistem istatistiklerini kontrol ediyorum."
+    },
+    {
+      "tag": "tool",
+      "text": "⚙ K system_stats {}"
+    },
+    {
+      "tag": "tool",
+      "text": "⚙ K process_list {\"filter_name\": \"GTA\"}"
+    },
+    {
+      "tag": "kilo",
+      "text": "Oyun şu an kapalı sanırım. Oyunu başlat, ben arka planda CPU ve GPU darboğazını takip edeyim; hangi ayarları kısacağımızı veya hangi config dosyasını değiştireceğimizi bulalım."
+    },
+    {
+      "tag": "kilo",
+      "text": "Klavyen sıcak, buraya kıvrılacağım."
+    },
+    {
+      "tag": "sys",
+      "text": "Gösteri: Kedi Kilo"
+    },
+    {
+      "tag": "sys",
+      "text": "Model profili: Derin düşünme"
+    },
+    {
+      "tag": "user",
+      "text": "oyun tam inmedi henüz"
+    },
+    {
+      "tag": "sys",
+      "text": "Model otomatik değişti: gemma-4-31b → glm-5.3 (derin)"
+    },
+    {
+      "tag": "tool",
+      "text": "⚙ K look_screen {}"
+    },
+    {
+      "tag": "sys",
+      "text": "Model otomatik değişti: glm-5.3 → deepseek-v4.1-flash (derin)"
+    },
+    {
+      "tag": "kilo",
+      "text": "İndirme durumuna bakıyorum."
+    },
+    {
+      "tag": "tool",
+      "text": "⚙ K process_list {\"filter_name\": \"steam\"}"
+    },
+    {
+      "tag": "tool",
+      "text": "⚙ K network_info {}"
+    },
+    {
+      "tag": "tool",
+      "text": "⚙ K windows_list {}"
+    },
+    {
+      "tag": "tool",
+      "text": "⚙ K dir_list {\"path\": \"C:\\\\Users\\\\Mahmut\\\\Downloads\"}"
+    },
+    {
+      "tag": "kilo",
+      "text": "qBittorrent açık, indirmeye bakıyorum."
+    },
+    {
+      "tag": "tool",
+      "text": "⚙ K window_focus {\"title\": \"qBittorrent\"}"
+    },
+    {
+      "tag": "tool",
+      "text": "⚙ K look_screen {\"region\": \"-1927,0,1017,602\"}"
+    },
+    {
+      "tag": "kilo",
+      "text": "İndirme devam ediyor, sorun yok Mahmut: **%98,3** — 208,62 GiB'in yaklaşık 3,5 GiB'i kaldı. Şu an 3,9 MiB/s ile iniyor, bu hızla tahmini **15 dakika** civarı. 19 seed / 81 peer bağlı, hız dalgalı ama düşmüyor.\n\nBitince oyunu kurup kaynak takibine geçelim; istersen süreyi kısaltmak için qBittorrent'te bağlantı limitlerini artırabilirim."
+    },
+    {
+      "tag": "kilo",
+      "text": "'qBittorrent v5.3.0' ile ne yapıyorsun?"
+    },
+    {
+      "tag": "kilo",
+      "text": "Görev iptal oldu… müziği başlatın."
+    },
+    {
+      "tag": "sys",
+      "text": "Meme: Coffin Dance — şapkalı dans, tabut taşıma ritmi"
+    },
+    {
+      "tag": "kilo",
+      "text": "Deney başlıyor. Hipotez: çalışacak."
+    },
+    {
+      "tag": "sys",
+      "text": "Gösteri: Profesör Kilo"
+    },
+    {
+      "tag": "kilo",
+      "text": "Klasik görev: hayır. Seninle çalışmak: evet."
+    },
+    {
+      "tag": "sys",
+      "text": "Meme: Drake Hotline Bling — hayır derken el yukarı, evet derken aşağı"
+    },
+    {
+      "tag": "kilo",
+      "text": "Miyav. Ekranın köşesi benim artık."
+    },
+    {
+      "tag": "sys",
+      "text": "Gösteri: Kedi Kilo"
+    },
+    {
+      "tag": "kilo",
+      "text": "Burası biraz sıcak ama sorun değil."
+    },
+    {
+      "tag": "sys",
+      "text": "Meme: This is Fine — her yer yanıyor, o sakinken kahve içiyor"
+    },
+    {
+      "tag": "kilo",
+      "text": "Vites yükseldi, masaüstü pist oldu."
+    },
+    {
+      "tag": "sys",
+      "text": "Gösteri: Yarışçı Kilo"
+    },
+    {
+      "tag": "kilo",
+      "text": "Yine mi güncelleme? YİNE Mİ?"
+    },
+    {
+      "tag": "sys",
+      "text": "Meme: Rage Face — damarları çıkmış öfkeli yüz"
+    }
+  ],
+  "jobs": [
+    {
+      "id": 290866009,
+      "task": "test planı: ekranı kontrol et",
+      "due": 1795290866.3092585,
+      "repeat_minutes": 0.0,
+      "runs": 1,
+      "at": "2026-11-21 22:54",
+      "done": true
+    },
+    {
+      "id": 810307114,
+      "task": "otomatik test planı",
+      "due": 1795812107.1149974,
+      "repeat_minutes": 0.0,
+      "runs": 1,
+      "at": "2026-11-27 23:11",
+      "done": true
+    }
+  ]
+}

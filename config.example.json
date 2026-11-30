@@ -1,0 +1,14 @@
+{
+  "base_url": "https://evren-llmapi.ssyz.org.tr/v1",
+  "api_key": "BURAYA_API_ANAHTARINIZ",
+  "model": "deepseek-v4.1-flash",
+  "worker_model": "deepseek-v4.1-flash",
+  "ocr_model": "dots-ocr",
+  "max_agents": 6,
+  "max_steps": 30,
+  "temperature": 0.35,
+  "reasoning_effort": "low",
+  "timeout": 300,
+  "show_ghost_cursor": true,
+  "language": "tr"
+}
