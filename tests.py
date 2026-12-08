@@ -59,14 +59,20 @@ def _() -> None:
 
 @check("config: update sadece verilen alanı yazar")
 def _() -> None:
-    original = Path(config.CONFIG_PATH).read_text(encoding="utf-8")
+    cfg_path = Path(config.CONFIG_PATH)
+    existed = cfg_path.exists()
+    original = cfg_path.read_text(encoding="utf-8") if existed else None
     try:
         config.update(model="test-model-x")
-        data = json.loads(Path(config.CONFIG_PATH).read_text(encoding="utf-8"))
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
         eq(data["model"], "test-model-x", "model")
-        eq(data["base_url"], json.loads(original)["base_url"], "base_url korunmalı")
+        base_before = json.loads(original)["base_url"] if original else config.DEFAULTS["base_url"]
+        eq(data["base_url"], base_before, "base_url korunmalı")
     finally:
-        Path(config.CONFIG_PATH).write_text(original, encoding="utf-8")
+        if original is not None:
+            cfg_path.write_text(original, encoding="utf-8")
+        else:
+            cfg_path.unlink(missing_ok=True)
 
 
 # ----------------------------------------------------------------- sprites
@@ -334,7 +340,7 @@ def _() -> None:
 
     if not stt.HAS_AUDIO:
         return
-    idx = stt.resolve_input(None)
+    stt.resolve_input(None)
     eq(stt.resolve_input(999999) is not None, True, "geçersiz indeks varsayılana düşmeli")
     name = None
     for dev in stt.input_devices():
@@ -712,7 +718,7 @@ def _() -> None:
     k = manager.create_agent("Kilo", "maskot", "test", orchestrator=True)
     eq(k.id, "K", "orkestratör id")
     a1 = manager.create_agent("A1", "rol", "test", team="Takım A")
-    a2 = manager.create_agent("A2", "rol", "test", team="Takım B")
+    manager.create_agent("A2", "rol", "test", team="Takım B")
     eq(len(manager.team("Takım A")), 1, "takım A")
     eq(manager._team_ref("team:Takım A"), "Takım A", "ref")
     eq(manager._team_ref("A1"), None, "ajan ref")

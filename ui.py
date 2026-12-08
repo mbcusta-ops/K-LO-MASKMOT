@@ -681,7 +681,7 @@ class MascotUI:
             lbl.bind("<Button-1>", lambda _e: cmd())
             return lbl
 
-        close = _hdr_btn(head, "✕", MUTED, RED, self.hide_chat, font=("Segoe UI", 9, "bold"), padx=10)
+        _hdr_btn(head, "✕", MUTED, RED, self.hide_chat, font=("Segoe UI", 9, "bold"), padx=10)
         self.mic_btn = _hdr_btn(head, "🎙", MUTED, ACCENT, self.toggle_listen)
         self.speaker_btn = tk.Label(
             head,
@@ -697,7 +697,7 @@ class MascotUI:
         self.speaker_btn.bind("<Enter>", lambda _e: self.speaker_btn.configure(bg="#20202e"))
         self.speaker_btn.bind("<Leave>", lambda _e: self.speaker_btn.configure(bg="#171722"))
         self.speaker_btn.bind("<Button-1>", lambda e: self.toggle_mute())
-        expand = _hdr_btn(head, "🎛", MUTED, BLUE, self.show_panel)
+        _hdr_btn(head, "🎛", MUTED, BLUE, self.show_panel)
         self.copy_btn_chat = _hdr_btn(head, "📋", MUTED, ACCENT, self._copy_last_reply)
         self.stop_btn_chat = _hdr_btn(head, "■", "#5c5c6e", RED, self.stop_current, font=("Segoe UI", 8, "bold"))
 
