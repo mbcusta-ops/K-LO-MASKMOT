@@ -119,7 +119,7 @@ class _GeminiRotator:
         import json as _json
 
         contents: list[dict] = []
-        system_text = ""
+        system_parts: list[str] = []
         id_to_name: dict[str, str] = {}
 
         for m in messages:
@@ -127,7 +127,8 @@ class _GeminiRotator:
             content = m.get("content") or ""
 
             if role == "system":
-                system_text = str(content) if isinstance(content, str) else ""
+                if isinstance(content, str) and content.strip():
+                    system_parts.append(content)
                 continue
 
             if role == "assistant":
@@ -172,7 +173,7 @@ class _GeminiRotator:
                             parts.append({"text": part.get("text", "")})
                         elif part.get("type") == "image_url":
                             url = (part.get("image_url") or {}).get("url", "")
-                            if url.startswith("data:image"):
+                            if url.startswith("data:image") and "," in url:
                                 header, b64data = url.split(",", 1)
                                 mime = header.split(";")[0].replace("data:", "")
                                 parts.append({"inlineData": {"mimeType": mime, "data": b64data}})
@@ -182,7 +183,7 @@ class _GeminiRotator:
 
             if content_parts:
                 contents.append({"role": "user", "parts": content_parts})
-        return system_text, contents
+        return "\n\n".join(system_parts), contents
 
     def chat(
         self,
@@ -228,8 +229,7 @@ class _GeminiRotator:
             try:
                 resp = requests.post(
                     url,
-                    params={"key": key},
-                    headers={"Content-Type": "application/json"},
+                    headers={"Content-Type": "application/json", "x-goog-api-key": key},
                     json=payload,
                     timeout=timeout,
                 )
@@ -257,7 +257,10 @@ class _GeminiRotator:
                     continue
                 raise LLMError(f"Gemini API hatası ({model}): {err_str}")
 
-            data = resp.json()
+            try:
+                data = resp.json()
+            except ValueError as exc:
+                raise LLMError(f"Gemini geçersiz JSON yanıtı ({model}): {exc}") from exc
             candidates = data.get("candidates") or []
             parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
             text_chunks: list[str] = []
@@ -358,10 +361,11 @@ class LLMClient:
 
     def list_models(self) -> list[dict]:
         """Gateway'deki modelleri listeler; başarısız olursa boş döner."""
-        url = str(self.cfg.get("base_url", "")).rstrip("/") + "/models"
+        base = str(self.cfg.get("base_url", "")).rstrip("/")
+        url = base + "/models"
         cached = getattr(self, "_models_cache", None)
-        if cached and time.time() - cached[0] < 300:
-            return cached[1]
+        if cached and cached[0] == base and time.time() - cached[1] < 300:
+            return cached[2]
         try:
             resp = requests.get(url, headers=self._headers(), timeout=20)
             if resp.status_code != 200:
@@ -375,7 +379,7 @@ class LLMClient:
             if not mid:
                 continue
             models.append({"id": mid, "owned_by": item.get("owned_by", "")})
-        self._models_cache = (time.time(), models)
+        self._models_cache = (base, time.time(), models)
         return models
 
     def _headers(self) -> dict:
@@ -394,7 +398,7 @@ class LLMClient:
         timeout: float | None = None,
     ) -> dict:
         temp = self.cfg.get("temperature", 0.35) if temperature is None else temperature
-        to = timeout or float(self.cfg.get("timeout", 300))
+        to = timeout or float(self.cfg.get("timeout") or 300)
         active_model = str(model or self.cfg.get("model", "auto"))
         auto_switch = bool(self.cfg.get("auto_quota_switch", True))
 
@@ -434,6 +438,7 @@ class LLMClient:
         requested = str(model or self.cfg.get("model", "") or "").strip()
         auto_route = bool(self.cfg.get("auto_route", True))
         profile = str(self.cfg.get("model_profile", "auto") or "auto").lower()
+        last_route_err: LLMError | None = None
         if auto_route and requested.lower() in ("", "auto", "otomatik"):
             task = profile if profile in router.PROFILES else router.detect_task(messages, tools)
             chain = router.chain_for(task, [self.cfg.get("worker_model")])
@@ -460,8 +465,12 @@ class LLMClient:
                     self._emit("used", candidate, task)
                     return result
                 except LLMError as exc:
-                    kind = router.classify_error(str(exc))
-                    seconds = self.cooldowns.mark(candidate, kind, str(exc))
+                    err_text = str(exc)
+                    if "401" in err_text:
+                        raise
+                    last_route_err = exc
+                    kind = router.classify_error(err_text)
+                    seconds = self.cooldowns.mark(candidate, kind, err_text)
                     tried.append(candidate)
                     self._emit("failed", candidate, f"{kind} · {int(seconds)}s devre dışı")
                     continue
@@ -470,6 +479,9 @@ class LLMClient:
 
         # --- 1. Ana model: Gateway (DeepSeek vb.) ---
         try:
+            target_model = model or self.cfg.get("model", "auto")
+            if last_route_err is not None and str(target_model).strip().lower() in ("", "auto", "otomatik"):
+                raise last_route_err
             result = self._gateway_chat(
                 messages=messages,
                 tools=tools,
@@ -483,9 +495,9 @@ class LLMClient:
                 self.last_model = used
             return result
         except LLMError as gw_err:
-            err_str = str(gw_err)
+            err_low = str(gw_err).lower()
             # Sadece kota/rate-limit hatalarında ve auto_switch açıksa Gemini'ya geç
-            is_quota = any(k in err_str for k in ("429", "503", "quota", "rate", "exhausted"))
+            is_quota = any(k in err_low for k in ("429", "503", "quota", "rate", "exhausted"))
             if not is_quota or not auto_switch or self._gemini is None:
                 raise
 

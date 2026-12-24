@@ -6,6 +6,7 @@ klasörler, disk temizliği) için UAC ile kendini yeniden başlatabilir.
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import os
 import subprocess
@@ -13,25 +14,33 @@ import sys
 from ctypes import wintypes
 from pathlib import Path
 
-shell32 = ctypes.windll.shell32
-kernel32 = ctypes.windll.kernel32
+IS_WINDOWS = sys.platform == "win32" and hasattr(ctypes, "windll")
+shell32 = ctypes.windll.shell32 if IS_WINDOWS else None
+kernel32 = ctypes.windll.kernel32 if IS_WINDOWS else None
 
-shell32.IsUserAnAdmin.restype = wintypes.BOOL
-shell32.ShellExecuteW.restype = wintypes.HINSTANCE
-shell32.ShellExecuteW.argtypes = [
-    wintypes.HWND,
-    wintypes.LPCWSTR,
-    wintypes.LPCWSTR,
-    wintypes.LPCWSTR,
-    wintypes.LPCWSTR,
-    ctypes.c_int,
-]
+if IS_WINDOWS:
+    shell32.IsUserAnAdmin.restype = wintypes.BOOL
+    shell32.ShellExecuteW.restype = wintypes.HINSTANCE
+    shell32.ShellExecuteW.argtypes = [
+        wintypes.HWND,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        ctypes.c_int,
+    ]
 
 BASE = Path(__file__).resolve().parent
 APP = BASE / "app.py"
 
 
+def _ps_quote(value: str) -> str:
+    return value.replace("'", "''")
+
+
 def is_admin() -> bool:
+    if not IS_WINDOWS:
+        return False
     try:
         return bool(shell32.IsUserAnAdmin())
     except Exception:
@@ -40,15 +49,16 @@ def is_admin() -> bool:
 
 def whoami() -> dict:
     info = {"admin": is_admin(), "user": os.environ.get("USERNAME", ""), "elevated_by": ""}
-    try:
-        token = wintypes.HANDLE()
-        ctypes.windll.advapi32.OpenProcessToken(
-            kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)
-        )
-        if token:
-            kernel32.CloseHandle(token)
-    except Exception:
-        pass
+    if IS_WINDOWS:
+        try:
+            token = wintypes.HANDLE()
+            ctypes.windll.advapi32.OpenProcessToken(
+                kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)
+            )
+            if token:
+                kernel32.CloseHandle(token)
+        except Exception:
+            pass
     return info
 
 
@@ -63,13 +73,15 @@ def python_launcher() -> tuple[str, str]:
 
 def relaunch_as_admin(extra_args: str = "", wait: bool = False) -> bool:
     """UAC istemi gösterip KILO'yu yönetici olarak yeniden başlatır."""
+    if not IS_WINDOWS:
+        return False
     exe, _ = python_launcher()
     params = f'"{APP}" --admin {extra_args}'.strip()
     try:
         rc = shell32.ShellExecuteW(None, "runas", exe, params, str(BASE), 1)
     except Exception:
         return False
-    if int(rc) <= 32:
+    if not rc or int(rc) <= 32:
         return False
     if wait:
         import time
@@ -84,13 +96,17 @@ def run_admin_command(command: str, timeout: int = 60, cwd: str | None = None) -
     Zaten yöneticiysek doğrudan çalışır; değilsek UAC ile tek seferlik PowerShell açar.
     """
     timeout = max(1, min(300, int(timeout)))
+    if not IS_WINDOWS:
+        return {"ok": False, "admin": False, "error": "Yönetici komutu yalnızca Windows'ta desteklenir"}
     out_file = BASE / "audio" / f"admin_out_{os.getpid()}.txt"
+    tmp_file = out_file.with_suffix(".tmp")
     out_file.parent.mkdir(exist_ok=True)
     if is_admin():
         try:
             proc = subprocess.run(
                 command,
                 shell=True,
+                check=False,
                 cwd=cwd or str(BASE),
                 capture_output=True,
                 text=True,
@@ -108,18 +124,24 @@ def run_admin_command(command: str, timeout: int = 60, cwd: str | None = None) -
         except subprocess.TimeoutExpired:
             return {"ok": False, "admin": True, "error": f"{timeout}s içinde bitmedi"}
 
+    out_file.unlink(missing_ok=True)
+    tmp_file.unlink(missing_ok=True)
+    safe_tmp = _ps_quote(str(tmp_file))
+    safe_out = _ps_quote(str(out_file))
     inner = (
-        f"$ErrorActionPreference='Continue'; "
+        "$ErrorActionPreference='Continue'; "
         f"$r = & {{ {command} }} 2>&1 | Out-String; "
-        f"Set-Content -LiteralPath '{out_file}' -Value $r -Encoding UTF8"
+        f"Set-Content -LiteralPath '{safe_tmp}' -Value $r -Encoding UTF8; "
+        f"Move-Item -LiteralPath '{safe_tmp}' -Destination '{safe_out}' -Force"
     )
+    encoded = base64.b64encode(inner.encode("utf-16-le")).decode("ascii")
     try:
         rc = shell32.ShellExecuteW(
-            None, "runas", "powershell.exe", f'-NoProfile -ExecutionPolicy Bypass -Command "{inner}"', str(BASE), 0
+            None, "runas", "powershell.exe", f"-NoProfile -ExecutionPolicy Bypass -EncodedCommand {encoded}", str(BASE), 0
         )
     except Exception as exc:
         return {"ok": False, "admin": False, "error": f"UAC açılamadı: {exc}"}
-    if int(rc) <= 32:
+    if not rc or int(rc) <= 32:
         return {"ok": False, "admin": False, "error": "Yönetici izni verilmedi"}
 
     import time
@@ -127,12 +149,12 @@ def run_admin_command(command: str, timeout: int = 60, cwd: str | None = None) -
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            if out_file.exists() and out_file.stat().st_size > 0:
-                time.sleep(0.3)
+            if out_file.exists():
                 text = out_file.read_text(encoding="utf-8", errors="replace")
                 out_file.unlink(missing_ok=True)
                 return {"ok": True, "admin": True, "exit_code": 0, "output": text[-8000:]}
         except OSError:
             pass
-        time.sleep(0.4)
+        time.sleep(0.3)
+    tmp_file.unlink(missing_ok=True)
     return {"ok": False, "admin": True, "error": "Yönetici komutu zaman aşımına uğradı"}

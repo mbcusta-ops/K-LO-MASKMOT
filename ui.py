@@ -359,7 +359,7 @@ class MascotUI:
 
             {"section": "EĞLENCE & HAREKET"},
             {"icon": "🎭", "label": "Gösteri yap", "action": self.start_show},
-            {"icon": "🐸", "label": "Meme yap", "action": lambda: self.do_meme()},
+            {"icon": "🐸", "label": "Meme yap", "action": self.do_meme},
             {"icon": "✨", "label": "Oto eğlence", "badge": ("AÇIK", GREEN) if auto_ent else ("KAPALI", MUTED), "action": self._toggle_auto_entertain},
             {"icon": "🎮", "label": "Oyun oyna", "action": self._force_play},
             {"icon": "⚡", "label": "Işınlan", "action": self._force_teleport},
@@ -3864,7 +3864,7 @@ class MascotUI:
             {"icon": "📋", "label": "Pano geçmişi", "action": self._clipboard_dialog},
             {"icon": "📊", "label": "İstatistik", "action": self._stats_dialog},
             {"icon": "🎭", "label": "Gösteri yap", "action": self.start_show},
-            {"icon": "🐸", "label": "Meme yap", "action": lambda: self.do_meme()},
+            {"icon": "🐸", "label": "Meme yap", "action": self.do_meme},
             {"icon": "✨", "label": "Oto eğlence", "badge": ("AÇIK", GREEN) if auto_ent else ("KAPALI", MUTED), "action": self._toggle_auto_entertain},
             {"icon": "🎮", "label": "Oyun oyna", "action": self._force_play},
             {"icon": "😴", "label": "Dinlen", "action": self._force_rest},
@@ -4661,7 +4661,7 @@ class MascotUI:
         self.mic_footer_btn.pack(side="left", padx=(0, 8))
         self.conv_footer_btn = self._small_button(footer, "Sohbet modu", self.toggle_conversation)
         self.conv_footer_btn.pack(side="left", padx=(0, 8))
-        self.focus_btn = self._small_button(footer, "Odak", lambda: self._toggle_focus())
+        self.focus_btn = self._small_button(footer, "Odak", self._toggle_focus)
         self.focus_btn.pack(side="left", padx=(0, 8))
         self._small_button(footer, "Planla", self._plan_dialog).pack(side="left", padx=(0, 8))
         more = self._small_button(footer, "Diğer ▾", lambda: self._open_actions_menu(more))

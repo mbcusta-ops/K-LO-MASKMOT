@@ -92,13 +92,14 @@ def main() -> None:
         root.after(0, lambda: app.handle_ipc(command))
 
     app.guard = guard
-    if not guard.bind():
+    if guard.bind():
+        guard.start_listener(on_ipc, bind_if_needed=False)
+    else:
         print("Uyari: IPC portu kullanilamiyor; kisayol mevcut ornegi one getiremez.")
         try:
             app._chat_append("err", "IPC portu kullanılamıyor: masaüstü kısayolu bu örneği öne getiremez.")
         except Exception:
             pass
-    guard.start_listener(on_ipc)
 
     if "--smoke" in argv:
         root.after(2200, app.quit)

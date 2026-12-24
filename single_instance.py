@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import socket
+import sys
 import threading
 from ctypes import wintypes
 
@@ -20,9 +21,15 @@ MUTEX_NAME = "Local\\KILO_Mascot_Asistan_SingleInstance"
 
 ERROR_ALREADY_EXISTS = 183
 
-kernel32 = ctypes.windll.kernel32
-kernel32.CreateMutexW.restype = wintypes.HANDLE
-kernel32.CreateMutexW.argtypes = [wintypes.LPCVOID, wintypes.BOOL, wintypes.LPCWSTR]
+IS_WINDOWS = sys.platform == "win32" and hasattr(ctypes, "WinDLL")
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True) if IS_WINDOWS else None
+if IS_WINDOWS:
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.CreateMutexW.argtypes = [wintypes.LPCVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.ReleaseMutex.restype = wintypes.BOOL
+    kernel32.ReleaseMutex.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 
 
 class SingleInstance:
@@ -38,11 +45,14 @@ class SingleInstance:
     # ---------------------------------------------------------------- mutex
     def acquire(self) -> bool:
         """True when this process is the primary instance."""
+        if not IS_WINDOWS:
+            return True
         try:
+            ctypes.set_last_error(0)
             handle = kernel32.CreateMutexW(None, True, self.name)
             if not handle:
                 return True
-            if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+            if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
                 kernel32.CloseHandle(handle)
                 return False
             self._mutex = handle
@@ -58,7 +68,7 @@ class SingleInstance:
             except OSError:
                 pass
             self._sock = None
-        if self._mutex:
+        if self._mutex and IS_WINDOWS:
             try:
                 kernel32.ReleaseMutex(self._mutex)
                 kernel32.CloseHandle(self._mutex)
@@ -92,8 +102,10 @@ class SingleInstance:
             return True
         import time
 
+        modes = (True, False) if hasattr(socket, "SO_EXCLUSIVEADDRUSE") else (False,)
         for attempt in range(max(1, retries)):
-            for exclusive in (True, False):
+            for exclusive in modes:
+                sock: socket.socket | None = None
                 try:
                     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                     if exclusive:
@@ -106,20 +118,22 @@ class SingleInstance:
                     self._sock = sock
                     return True
                 except OSError:
-                    try:
-                        sock.close()
-                    except OSError:
-                        pass
+                    if sock is not None:
+                        try:
+                            sock.close()
+                        except OSError:
+                            pass
                     continue
             if attempt < retries - 1:
                 time.sleep(delay)
         self._sock = None
         return False
 
-    def start_listener(self, handler) -> None:
+    def start_listener(self, handler, bind_if_needed: bool = True) -> None:
         """handler(command: str) is called from the listener thread."""
-        if not self.bind():
-            return
+        if self._sock is None:
+            if not bind_if_needed or not self.bind():
+                return
 
         def loop() -> None:
             while not self._stopped and self._sock is not None:

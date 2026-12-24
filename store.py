@@ -6,6 +6,7 @@ Tek bir JSON dosyasında tutulur (`memory.json`), böylece ajanlar da erişebili
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from datetime import datetime
@@ -46,7 +47,16 @@ class Store:
         self.data = json.loads(json.dumps(DEFAULTS))
         self._dirty = False
         self._last_write = 0.0
+        self._last_id = 0
         self.load()
+
+    def _next_id(self) -> int:
+        candidate = int(time.time() * 1000) % 10**9
+        with self._lock:
+            if candidate <= self._last_id:
+                candidate = (self._last_id + 1) % 10**9
+            self._last_id = candidate
+            return candidate
 
     # ---------------------------------------------------------------- io
     def load(self) -> None:
@@ -74,9 +84,12 @@ class Store:
         """Diske hemen yazar (not/hatırlatıcı gibi seyrek ve önemli değişiklikler)."""
         with self._lock:
             try:
-                self.path.write_text(
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+                tmp.write_text(
                     json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8"
                 )
+                os.replace(tmp, self.path)
                 self._dirty = False
                 self._last_write = time.time()
             except Exception:
@@ -127,13 +140,13 @@ class Store:
         text = (text or "").strip()
         if not text:
             return {}
-        note = {
-            "id": int(time.time() * 1000) % 10**9,
-            "text": text[:500],
-            "tag": (tag or "")[:24],
-            "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        }
         with self._lock:
+            note = {
+                "id": self._next_id(),
+                "text": text[:500],
+                "tag": (tag or "")[:24],
+                "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            }
             self.data["notes"].append(note)
             self.data["notes"] = self.data["notes"][-200:]
             self.save()
@@ -162,15 +175,15 @@ class Store:
         if not text:
             return {}
         minutes = max(0.0, float(minutes))
-        item = {
-            "id": int(time.time() * 1000) % 10**9,
-            "text": text[:300],
-            "due": time.time() + minutes * 60.0,
-            "repeat_minutes": float(minutes) if repeat else 0.0,
-            "done": False,
-            "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        }
         with self._lock:
+            item = {
+                "id": self._next_id(),
+                "text": text[:300],
+                "due": time.time() + minutes * 60.0,
+                "repeat_minutes": float(minutes) if repeat else 0.0,
+                "done": False,
+                "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            }
             self.data["reminders"].append(item)
             self.data["reminders"] = self.data["reminders"][-100:]
             self.save()
@@ -221,11 +234,12 @@ class Store:
             started = float(focus.get("started_at") or 0)
             elapsed = max(0.0, (time.time() - started) / 60.0) if started else 0.0
             focus["started_at"] = 0.0
-            if completed:
+            did_complete = bool(completed and started > 0)
+            if did_complete:
                 focus["completed"] = int(focus.get("completed", 0)) + 1
-                self.data["stats"]["focus_minutes"] = int(self.data["stats"].get("focus_minutes", 0)) + int(elapsed)
+                self.data["stats"]["focus_minutes"] = int(self.data["stats"].get("focus_minutes", 0)) + round(elapsed)
             self.save()
-            return {"elapsed_minutes": round(elapsed, 1), "completed": bool(completed)}
+            return {"elapsed_minutes": round(elapsed, 1), "completed": did_complete}
 
     def focus_state(self) -> dict:
         with self._lock:
@@ -268,15 +282,15 @@ class Store:
         if not task:
             return {}
         minutes = max(0.0, float(minutes))
-        job = {
-            "id": int(time.time() * 1000) % 10**9,
-            "task": task[:400],
-            "due": time.time() + minutes * 60.0,
-            "repeat_minutes": float(minutes) if repeat else 0.0,
-            "runs": 0,
-            "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        }
         with self._lock:
+            job = {
+                "id": self._next_id(),
+                "task": task[:400],
+                "due": time.time() + minutes * 60.0,
+                "repeat_minutes": float(minutes) if repeat else 0.0,
+                "runs": 0,
+                "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            }
             self.data["jobs"].append(job)
             self.data["jobs"] = self.data["jobs"][-50:]
             self.save()

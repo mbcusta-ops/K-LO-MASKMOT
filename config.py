@@ -86,6 +86,16 @@ def load() -> dict:
     return cfg
 
 
+def _write_atomic(path: Path, data: dict) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except Exception:
+        pass
+    os.replace(tmp, path)
+
+
 def update(**values) -> Path:
     """Sadece verilen alanları diske yazar; dosyadaki diğer değerleri (ör. yeni API anahtarı) korur."""
     data: dict = {}
@@ -101,19 +111,11 @@ def update(**values) -> Path:
     for key, value in data.items():
         if key not in ordered:
             ordered[key] = value
-    CONFIG_PATH.write_text(json.dumps(ordered, ensure_ascii=False, indent=2), encoding="utf-8")
-    try:
-        os.chmod(CONFIG_PATH, 0o600)
-    except Exception:
-        pass
+    _write_atomic(CONFIG_PATH, ordered)
     return CONFIG_PATH
 
 
 def save(cfg: dict) -> Path:
     data = {k: cfg.get(k, DEFAULTS[k]) for k in DEFAULTS}
-    CONFIG_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    try:
-        os.chmod(CONFIG_PATH, 0o600)
-    except Exception:
-        pass
+    _write_atomic(CONFIG_PATH, data)
     return CONFIG_PATH

@@ -329,7 +329,7 @@ LEG_SHAPES = {
 
 def _draw_legs(grid, kind: str) -> None:
     left_len, right_len, lx_off, rx_off = LEG_SHAPES.get(kind, LEG_SHAPES["stand"])
-    for x_base, length, xoff in zip(LEG_X, (left_len, right_len), (lx_off, rx_off)):
+    for x_base, length, xoff in zip(LEG_X, (left_len, right_len), (lx_off, rx_off), strict=False):
         x = x_base + xoff
         for r in range(length):
             row = LEG_ROW + r
@@ -900,7 +900,7 @@ def _meme_chad(grid, phase):
 
 def _meme_cheems(grid, phase):
     """Cheems — sarkık kulaklar ve üzgün bakış."""
-    for i, (c, r) in enumerate(((1, 6), (1, 7), (1, 8), (18, 6), (18, 7), (18, 8))):
+    for _i, (c, r) in enumerate(((1, 6), (1, 7), (1, 8), (18, 6), (18, 7), (18, 8))):
         if 0 <= r < len(grid):
             grid[r][c] = "#d9a066"
 
