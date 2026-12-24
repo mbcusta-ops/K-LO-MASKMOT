@@ -11,6 +11,7 @@ aynı anda birden fazla alt ajanı yönetebilir.
 ```powershell
 cd kilo-mascot
 pip install -r requirements.txt
+copy config.example.json config.json
 python app.py
 ```
 
@@ -423,9 +424,9 @@ flowchart TD
 | `stt_auto_send` | duyulan metni hemen gönder |
 | `stt_max_seconds` | tek kayıtta en fazla süre (varsayılan 20) |
 | `stt_min_speech` | konuşma sayılması için en az süre (sn) |
-| `stt_rms` | sessizlik eşiği (taban, gürültüye göre otomatik yükselir) |
+| `stt_rms` | sessizlik eşiği (taban, gürültüye göre otomatik yükselir; yüksek = daha az gürültü kabul) |
 | `stt_silence_stop` | susunca kaç saniye sonra kesilsin (1.05) |
-| `stt_no_speech_timeout` | konuşma başlamazsa vazgeçme süresi (3.0) | (yüksek = daha az gürültü kabul) |
+| `stt_no_speech_timeout` | konuşma başlamazsa vazgeçme süresi (3.0) |
 | `tts_enabled` | sesli yanıt açık/kapalı |
 | `tts_model` / `tts_voice` / `tts_speed` / `tts_volume` | ses motoru ayarları |
 | `conversation_mode` | açılışta eller serbest mod |

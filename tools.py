@@ -217,6 +217,18 @@ def execute(name: str, args: dict, ctx: ToolContext) -> dict:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def _ui_call(ui_ref, fn) -> None:
+    """Tkinter widget çağrılarını arka plan thread'inden ana döngüye taşır."""
+    root = getattr(ui_ref, "root", None)
+    if root is not None and hasattr(root, "after"):
+        try:
+            root.after(0, fn)
+            return
+        except Exception:
+            pass
+    fn()
+
+
 def _dispatch(name: str, a: dict, ctx: ToolContext) -> dict:
     pc.check()
     if name == "screen_info":
@@ -295,16 +307,23 @@ def _dispatch(name: str, a: dict, ctx: ToolContext) -> dict:
         if wanted and wanted not in shows.LINES:
             match = next((s for s in shows.SHOW_ORDER if wanted in s), "")
             wanted = match
-        ui_ref.start_show(wanted or None)
-        return {"ok": True, "show": ui_ref._show, "line": ui_ref.chat_history[-2][1] if len(ui_ref.chat_history) >= 2 else ""}
+        chosen = wanted or shows.pick_show(getattr(ui_ref, "_last_show", ""))
+        _ui_call(ui_ref, lambda s=chosen: ui_ref.start_show(s))
+        return {"ok": True, "show": chosen}
     if name == "perform_meme":
         import memes
 
         ui_ref = getattr(ctx.manager, "ui", None)
         if not ui_ref:
             return {"ok": False, "error": "Arayüz yok"}
-        ui_ref.do_meme(str(a.get("meme") or "").strip() or None)
-        return {"ok": True, "meme": ui_ref._meme, "title": memes.title(ui_ref._meme)}
+        raw_meme = str(a.get("meme") or "").strip().lower()
+        if raw_meme in memes.MEMES:
+            chosen = raw_meme
+        else:
+            match = next((m for m in memes.MEME_ORDER if raw_meme and raw_meme in m), "")
+            chosen = match or memes.pick_meme(getattr(ui_ref, "_last_meme", ""))
+        _ui_call(ui_ref, lambda m=chosen: ui_ref.do_meme(m))
+        return {"ok": True, "meme": chosen, "title": memes.title(chosen)}
     if name == "list_memes":
         import memes
 
@@ -357,10 +376,11 @@ def _dispatch(name: str, a: dict, ctx: ToolContext) -> dict:
     if name == "ask_user":
         ui_ref = getattr(ctx.manager, "ui", None)
         question = str(a.get("question") or "").strip()
-        if not ui_ref or not question:
+        if not ui_ref:
             return {"ok": False, "error": "Soracak arayüz yok"}
-        ui_ref.show_bubble(question, 9000)
-        ui_ref.speak(question)
+        if not question:
+            return {"ok": False, "error": "Soru metni boş"}
+        _ui_call(ui_ref, lambda q=question: (ui_ref.show_bubble(q, 9000), ui_ref.speak(q)))
         return {"ok": True, "asked": question}
     if name == "restart_as_admin":
         import admin
@@ -438,7 +458,6 @@ def _dispatch(name: str, a: dict, ctx: ToolContext) -> dict:
             }
         return pc_ext.file_write(a["path"], a["content"], a.get("encoding", "utf-8"), bool(a.get("append", False)))
     if name == "file_delete":
-        danger = "file_delete"
         if not a.get("confirm"):
             return {"ok": False, "needs_confirmation": True, "reason": "Dosya/dizin silme işlemi geri alınamaz. Kullanıcıdan onay al, sonra confirm=true ile çağır."}
         return pc_ext.file_delete(a["path"])

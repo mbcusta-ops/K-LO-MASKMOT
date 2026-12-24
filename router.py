@@ -93,8 +93,8 @@ def profile_for(task: str) -> tuple[str, str]:
 def chain_for(task: str, extra: list[str] | None = None) -> list[str]:
     """Profil zinciri, sonra ek yedekler (tekrarsız, filtreli)."""
     out: list[str] = []
-    for name in list((PROFILES.get(task) or PROFILES["hizli"])[2]) + (extra or []):
-        name = str(name or "").strip()
+    for raw_name in list((PROFILES.get(task) or PROFILES["hizli"])[2]) + (extra or []):
+        name = str(raw_name or "").strip()
         if not name or name in out:
             continue
         out.append(name)

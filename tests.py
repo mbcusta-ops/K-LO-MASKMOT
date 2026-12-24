@@ -427,7 +427,7 @@ def _() -> None:
 def _() -> None:
     sp = tts.Speaker(dict(config.load(), tts_enabled=True))
     seen: list[str] = []
-    sp._speak_once = lambda text: seen.append(text)  # type: ignore[assignment]
+    sp._speak_once = seen.append  # type: ignore[assignment]
     sp.say("aynı cümle")
     sp.say("aynı cümle")
     time.sleep(0.6)
@@ -872,6 +872,62 @@ def _() -> None:
     ok("dur" in ui.STATUS_TR or True, "status")
 
 
+# ----------------------------------------------------------------- regressions
+@check("güvenlik: uzantısız kritik süreç adı ve sistem yolu sınırı korunuyor")
+def _() -> None:
+    ok(pc_ext.is_protected_process(name="csrss") != "", "csrss uzantısız yakalanmalı")
+    ok(pc_ext.is_protected_process(name="LSASS") != "", "LSASS büyük harf yakalanmalı")
+    ok(pc_ext.is_system_path(r"C:\Windows\System32\drivers") != "", "Windows içi sistem yolu")
+    eq(pc_ext.is_system_path(r"C:\Windows_backup\test.txt"), "", "Windows_backup sistem yolu olmamalı")
+    eq(pc_ext.is_system_path(r"C:\Users\Publicity\a.txt"), "", "Publicity sistem yolu olmamalı")
+
+
+@check("store: aynı milisaniyede benzersiz ID üretiyor ve boş odak oturumu sayılmıyor")
+def _() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        s = store.Store(Path(tmp) / "m.json")
+        ids = {s.add_note(f"n{i}")["id"] for i in range(10)}
+        eq(len(ids), 10, "not ID'leri benzersiz olmalı")
+        res = s.focus_stop(completed=True)
+        eq(res["completed"], False, "başlamamış odak oturumu tamamlanmış sayılmamalı")
+
+
+@check("agents: küçük history_limit ve tool_calls çifti güvenli sıkıştırılıyor")
+def _() -> None:
+    import agents
+
+    manager = agents.AgentManager({"history_limit": 2, "max_steps": 1, "model": "x"}, llm=None)
+    agent = agents.Agent(manager, "A10", "A", "r", "test")
+    history = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "task"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": {"name": "wait", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "name": "wait", "content": "ok"},
+        {"role": "assistant", "content": "done1"},
+        {"role": "user", "content": "next"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c2", "function": {"name": "wait", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c2", "name": "wait", "content": "ok"},
+    ]
+    before = len(history)
+    agent._compact_history(history)
+    ok(len(history) < before, f"sıkıştırma küçültmeli: {len(history)} >= {before}")
+    ok(history[3].get("role") != "tool", f"yetim tool mesajı olmamalı: {history[3]}")
+
+
+@check("llm: gemini çoklu system mesajını birleştirir ve virgülsüz data URL'de çökmez")
+def _() -> None:
+    import llm
+
+    rot = llm._GeminiRotator(["dummy"])
+    sys_txt, contents = rot._convert_messages([
+        {"role": "system", "content": "kural 1"},
+        {"role": "system", "content": "kural 2"},
+        {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64"}}, {"type": "text", "text": "selam"}]},
+    ])
+    ok("kural 1" in sys_txt and "kural 2" in sys_txt, "tüm system mesajları korunmalı")
+    eq(len(contents), 1, "tek kullanıcı mesajı")
+
+
 def main() -> int:
     print("KILO testleri\n" + "=" * 46)
     failed = 0
@@ -894,4 +950,4 @@ if __name__ == "__main__":
         raise
     except Exception:
         traceback.print_exc()
-        raise SystemExit(2)
+        raise SystemExit(2) from None

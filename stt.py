@@ -173,7 +173,8 @@ def resolve_input(pref) -> int | None:
             return idx
     except (TypeError, ValueError):
         pass
-    return _match_by_name(devices, str(pref)) or default_device()
+    matched = _match_by_name(devices, str(pref))
+    return matched if matched is not None else default_device()
 
 
 def resolve_output(pref) -> int | None:
@@ -191,7 +192,8 @@ def resolve_output(pref) -> int | None:
             return idx
     except (TypeError, ValueError):
         pass
-    return _match_by_name(devices, str(pref)) or default_output_device()
+    matched = _match_by_name(devices, str(pref))
+    return matched if matched is not None else default_output_device()
 
 
 def default_device() -> int | None:
@@ -259,6 +261,9 @@ class Recorder:
         self._cancelled = False
         self._thread: threading.Thread | None = None
         self.started_at = 0.0
+        self.capture_rate = samplerate
+        self.capture_channels = 1
+        self.peak_rms = 0.0
 
     # ---------------------------------------------------------------- control
     def start(self) -> None:
@@ -472,6 +477,7 @@ class Recorder:
                 except Exception:
                     noise = 0.0
         self.noise_floor = noise
+        self.peak_rms = 0.0
         threshold = max(float(rms_threshold), noise * 1.8, noise + 450.0, 400.0)
         self.threshold = threshold
 

@@ -2,33 +2,40 @@ from __future__ import annotations
 
 import ctypes
 import subprocess
+import sys
 import threading
 import time
 from ctypes import wintypes
 from datetime import datetime
 
-import mss
+try:
+    import mss
+except ImportError:
+    mss = None  # type: ignore[assignment]
 from PIL import Image
 
 from config import BASE_DIR, SHOTS_DIR
 
-user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
-shell32 = ctypes.windll.shell32
+IS_WINDOWS = sys.platform == "win32" and hasattr(ctypes, "windll")
+user32 = ctypes.windll.user32 if IS_WINDOWS else None
+kernel32 = ctypes.windll.kernel32 if IS_WINDOWS else None
+shell32 = ctypes.windll.shell32 if IS_WINDOWS else None
 
 IS64 = ctypes.sizeof(ctypes.c_void_p) == 8
 ULONG_PTR = ctypes.c_ulonglong if IS64 else ctypes.c_ulong
 
-user32.GetClipboardData.restype = wintypes.HANDLE
-user32.SetClipboardData.restype = wintypes.HANDLE
-user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
-user32.OpenClipboard.argtypes = [wintypes.HWND]
-kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
-kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
-kernel32.GlobalLock.restype = ctypes.c_void_p
-kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
-kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
-shell32.ShellExecuteW.restype = wintypes.HINSTANCE
+if IS_WINDOWS:
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    user32.SetClipboardData.restype = wintypes.HANDLE
+    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    shell32.ShellExecuteW.restype = wintypes.HINSTANCE
 
 
 class Interrupted(RuntimeError):
@@ -149,9 +156,10 @@ class MONITORINFO(ctypes.Structure):
     ]
 
 
-user32.MonitorFromPoint.restype = wintypes.HMONITOR
-user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
-user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+if IS_WINDOWS:
+    user32.MonitorFromPoint.restype = wintypes.HMONITOR
+    user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
 
 
 def work_area(x: int, y: int) -> tuple[int, int, int, int]:
@@ -253,7 +261,11 @@ def power_status() -> dict:
 
 
 def active_window() -> dict:
+    if not IS_WINDOWS:
+        return {"hwnd": 0, "title": "", "rect": [0, 0, 0, 0]}
     hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return {"hwnd": 0, "title": "", "rect": [0, 0, 0, 0]}
     length = user32.GetWindowTextLengthW(hwnd)
     buf = ctypes.create_unicode_buffer(length + 1)
     user32.GetWindowTextW(hwnd, buf, length + 1)
@@ -553,8 +565,11 @@ def window_close(title: str) -> dict:
 
 # ---------------------------------------------------------------- misc system
 def clipboard_get() -> dict:
+    if not IS_WINDOWS:
+        return {"ok": False, "error": "Pano yalnızca Windows'ta desteklenir"}
     CF_UNICODETEXT = 13
-    user32.OpenClipboard(None)
+    if not user32.OpenClipboard(None):
+        return {"ok": False, "error": "Pano açılamadı (başka bir uygulama kullanıyor olabilir)"}
     try:
         handle = user32.GetClipboardData(CF_UNICODETEXT)
         if not handle:
@@ -563,24 +578,34 @@ def clipboard_get() -> dict:
         try:
             text = ctypes.wstring_at(ptr) if ptr else ""
         finally:
-            kernel32.GlobalUnlock(handle)
+            if ptr:
+                kernel32.GlobalUnlock(handle)
         return {"ok": True, "text": text}
     finally:
         user32.CloseClipboard()
 
 
 def clipboard_set(text: str) -> dict:
+    if not IS_WINDOWS:
+        return {"ok": False, "error": "Pano yalnızca Windows'ta desteklenir"}
     CF_UNICODETEXT = 13
     GMEM_MOVEABLE = 0x0002
     data = str(text)
     encoded = (data + "\x00").encode("utf-16-le")
-    user32.OpenClipboard(None)
+    if not user32.OpenClipboard(None):
+        return {"ok": False, "error": "Pano açılamadı (başka bir uygulama kullanıyor olabilir)"}
     try:
         user32.EmptyClipboard()
         handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(encoded))
+        if not handle:
+            return {"ok": False, "error": "Pano belleği ayrılamadı"}
         ptr = kernel32.GlobalLock(handle)
-        ctypes.memmove(ptr, encoded, len(encoded))
-        kernel32.GlobalUnlock(handle)
+        if not ptr:
+            return {"ok": False, "error": "Pano belleği kilitlenemedi"}
+        try:
+            ctypes.memmove(ptr, encoded, len(encoded))
+        finally:
+            kernel32.GlobalUnlock(handle)
         user32.SetClipboardData(CF_UNICODETEXT, handle)
     finally:
         user32.CloseClipboard()
@@ -589,8 +614,10 @@ def clipboard_set(text: str) -> dict:
 
 def open_url(url: str) -> dict:
     check()
+    if not IS_WINDOWS:
+        return {"ok": False, "error": "open_url yalnızca Windows'ta desteklenir"}
     res = shell32.ShellExecuteW(None, "open", str(url), None, None, 1)
-    return {"ok": res > 32, "url": url}
+    return {"ok": bool(res) and int(res) > 32, "url": url}
 
 
 DANGEROUS_PATTERNS = (
@@ -638,20 +665,19 @@ def run_command(command: str, timeout: int = 60, cwd: str | None = None, confirm
         proc = subprocess.run(
             str(command),
             shell=True,
+            check=False,
             cwd=cwd or str(BASE_DIR),
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
-            creationflags=0x08000000,
+            creationflags=0x08000000 if IS_WINDOWS else 0,
         )
         out = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
         return {"ok": proc.returncode == 0, "exit_code": proc.returncode, "output": out[-8000:]}
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": f"Komut {timeout}s içinde bitmedi"}
-    finally:
-        pass
 
 
 def sleep(seconds: float = 1.0) -> dict:

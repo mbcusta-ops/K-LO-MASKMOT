@@ -192,12 +192,20 @@ class Agent:
 
     def _compact_history(self, history: list) -> None:
         """Uzun görevlerde bağlamı taşırır: eski adımları tek özete indirger."""
-        limit = int(self.manager.cfg.get("history_limit", 34))
+        limit = max(6, int(self.manager.cfg.get("history_limit", 34)))
         if len(history) <= limit:
             return
         head = history[:2]
-        tail = history[-limit + 3 :]
-        middle = history[2 : -limit + 3]
+        split = max(2, len(history) - (limit - 3))
+        # OpenAI protokolü: 'tool' mesajı önceki 'assistant.tool_calls' olmadan kalamaz.
+        if history[split].get("role") == "tool":
+            back = split
+            while back > 2 and history[back].get("role") == "tool":
+                back -= 1
+            if history[back].get("role") == "assistant" and history[back].get("tool_calls"):
+                split = back
+        tail = history[split:]
+        middle = history[2:split]
         steps: list[str] = []
         for item in middle:
             if item.get("role") == "tool":
@@ -393,10 +401,17 @@ class AgentManager:
         if completion:
             store.bump("tokens_out", completion)
         if model:
-            by_model = store.data["stats"].setdefault("models_used", {})
-            by_model[model] = int(by_model.get(model, 0)) + 1
-            store.data["stats"]["models_used"] = dict(list(by_model.items())[-20:])
-            store.flush()
+            lock = getattr(store, "_lock", None)
+            if lock is not None:
+                with lock:
+                    by_model = store.data["stats"].setdefault("models_used", {})
+                    by_model[model] = int(by_model.get(model, 0)) + 1
+                    store.data["stats"]["models_used"] = dict(list(by_model.items())[-20:])
+            else:
+                by_model = store.data["stats"].setdefault("models_used", {})
+                by_model[model] = int(by_model.get(model, 0)) + 1
+                store.data["stats"]["models_used"] = dict(list(by_model.items())[-20:])
+        store.flush()
 
     def llm_image(self, path: str) -> str:
         from llm import image_data_url
@@ -445,11 +460,12 @@ class AgentManager:
         team: str = "",
     ) -> Agent:
         max_agents = int(self.cfg.get("max_agents", 6))
-        workers = [a for a in self.agents.values() if not a.orchestrator]
-        if len(workers) >= max_agents:
-            raise RuntimeError(f"Ajan sınırı dolu ({max_agents}). Önce bir ajanı durdur.")
-        agent = self.create_agent(name or "Ajan", role or "genel", model, orchestrator=False, team=team)
-        agent.parent = parent
+        with self._lock:
+            workers = [a for a in self.agents.values() if not a.orchestrator]
+            if len(workers) >= max_agents:
+                raise RuntimeError(f"Ajan sınırı dolu ({max_agents}). Önce bir ajanı durdur.")
+            agent = self.create_agent(name or "Ajan", role or "genel", model, orchestrator=False, team=team)
+            agent.parent = parent
         agent.submit(task)
         return agent
 

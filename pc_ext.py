@@ -5,13 +5,22 @@ internet/HTTP ve Windows registry araçları.
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
-import winreg
+import sys
 import ctypes
 import time
+from ctypes import wintypes
 from pathlib import Path
 from datetime import datetime
+
+try:
+    import winreg
+except ImportError:  # Windows dışı ortamlar (CI / Linux)
+    winreg = None  # type: ignore[assignment]
+
+_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 
 # ---------------------------------------------------------------------------
@@ -167,7 +176,7 @@ def system_stats() -> dict:
             ps = subprocess.run(
                 ["powershell", "-NoProfile", "-Command",
                  "(Get-WmiObject Win32_OperatingSystem | Select FreePhysicalMemory,TotalVisibleMemorySize) | ConvertTo-Json"],
-                capture_output=True, text=True, timeout=10
+                check=False, capture_output=True, text=True, timeout=10, creationflags=_NO_WINDOW,
             )
             import json
             data = json.loads(ps.stdout)
@@ -207,7 +216,7 @@ def process_list(filter_name: str = "") -> dict:
         ps = subprocess.run(
             ["powershell", "-NoProfile", "-Command",
              "Get-Process | Select-Object Id,Name,CPU,WorkingSet | ConvertTo-Json -Depth 1"],
-            capture_output=True, text=True, timeout=15
+            check=False, capture_output=True, text=True, timeout=15, creationflags=_NO_WINDOW,
         )
         return {"ok": True, "raw": ps.stdout[:6000], "note": "psutil yüklü değil"}
     except Exception as exc:
@@ -215,22 +224,35 @@ def process_list(filter_name: str = "") -> dict:
 
 
 def process_kill(pid: int | None = None, name: str = "") -> dict:
-    """PID veya isimle süreci sonlandırır (KILO'nun kendisi korumalı)."""
+    """PID veya isimle süreci sonlandırır (KILO'nun kendisi ve kritik süreçler korumalı)."""
     try:
         import psutil
-        if pid and int(pid) == os.getpid():
-            return {"ok": False, "blocked": True, "error": "Kendi sürecimi sonlandıramam."}
+        protected_hit = is_protected_process(pid, name)
+        if protected_hit:
+            return {"ok": False, "blocked": True, "error": f"'{protected_hit}' kritik bir sistem süreci; sonlandırılamaz."}
         killed = []
+        skipped_protected = []
         if pid:
             proc = psutil.Process(pid)
+            pname = proc.name()
+            if is_protected_process(pid, pname):
+                return {"ok": False, "blocked": True, "error": f"'{pname}' kritik bir sistem süreci; sonlandırılamaz."}
             proc.terminate()
-            killed.append({"pid": pid, "name": proc.name()})
+            killed.append({"pid": pid, "name": pname})
         elif name:
+            needle = name.lower()
             for p in psutil.process_iter(["pid", "name"]):
-                if name.lower() in (p.info.get("name") or "").lower():
+                pname = p.info.get("name") or ""
+                if needle in pname.lower():
+                    prot = is_protected_process(p.pid, pname)
+                    if prot:
+                        skipped_protected.append(pname or str(p.pid))
+                        continue
                     p.terminate()
-                    killed.append({"pid": p.pid, "name": p.name()})
-        return {"ok": bool(killed), "killed": killed}
+                    killed.append({"pid": p.pid, "name": pname})
+        if not killed and skipped_protected:
+            return {"ok": False, "blocked": True, "error": f"Kritik süreçler korundu: {', '.join(skipped_protected[:5])}"}
+        return {"ok": bool(killed), "killed": killed, **({"skipped_protected": skipped_protected} if skipped_protected else {})}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -263,22 +285,26 @@ def toast_notify(title: str, message: str, duration: int = 5) -> dict:
     """Windows 10/11 toast bildirimi gönderir."""
     try:
         from win11toast import toast  # type: ignore
-        toast(title, message, duration=duration * 1000)
+        toast(title, message, duration="long" if duration >= 10 else "short")
         return {"ok": True, "method": "win11toast"}
     except ImportError:
         pass
-    # Fallback: PowerShell BurntToast veya WScript.Shell popup
+    # Fallback: PowerShell WinRT Toast
     try:
+        safe_title = str(title).replace("'", "''")
+        safe_msg = str(message).replace("'", "''")
         script = (
-            f"[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
-            f"$template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
-            f"$template.GetElementsByTagName('text')[0].AppendChild($template.CreateTextNode('{title.replace(chr(39), chr(96))}')) | Out-Null;"
-            f"$template.GetElementsByTagName('text')[1].AppendChild($template.CreateTextNode('{message.replace(chr(39), chr(96))}')) | Out-Null;"
-            f"$toast = [Windows.UI.Notifications.ToastNotification]::new($template);"
-            f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('KILO').Show($toast)"
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
+            "$template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+            f"$template.GetElementsByTagName('text')[0].AppendChild($template.CreateTextNode('{safe_title}')) | Out-Null;"
+            f"$template.GetElementsByTagName('text')[1].AppendChild($template.CreateTextNode('{safe_msg}')) | Out-Null;"
+            "$toast = [Windows.UI.Notifications.ToastNotification]::new($template);"
+            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('KILO').Show($toast)"
         )
-        subprocess.run(["powershell", "-NoProfile", "-Command", script],
-                       capture_output=True, timeout=10)
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            check=False, capture_output=True, timeout=10, creationflags=_NO_WINDOW,
+        )
         return {"ok": True, "method": "powershell"}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
@@ -287,9 +313,10 @@ def toast_notify(title: str, message: str, duration: int = 5) -> dict:
 def taskbar_flash(hwnd: int | None = None) -> dict:
     """Görev çubuğunda pencereyi yanıp söndürür (dikkat çekmek için)."""
     try:
-        import ctypes
+        user32 = ctypes.windll.user32
+        user32.GetForegroundWindow.restype = wintypes.HWND
         if hwnd is None:
-            hwnd = ctypes.windll.user32.GetForegroundWindow()
+            hwnd = user32.GetForegroundWindow()
         FLASHW_TRAY = 0x00000002
         FLASHW_TIMERNOFG = 0x0000000C
 
@@ -303,7 +330,7 @@ def taskbar_flash(hwnd: int | None = None) -> dict:
             ]
 
         fi = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG, 5, 0)
-        ctypes.windll.user32.FlashWindowEx(ctypes.byref(fi))
+        user32.FlashWindowEx(ctypes.byref(fi))
         return {"ok": True, "hwnd": hwnd}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
@@ -319,9 +346,10 @@ def app_launch(path: str, args: str = "", admin: bool = False) -> dict:
         if admin:
             ctypes.windll.shell32.ShellExecuteW(None, "runas", path, args or None, None, 1)
             return {"ok": True, "launched": path, "admin": True}
+        extra = shlex.split(args, posix=False) if args else []
         proc = subprocess.Popen(
-            [path] + (args.split() if args else []),
-            creationflags=subprocess.DETACHED_PROCESS | 0x08000000,
+            [path] + extra,
+            creationflags=subprocess.DETACHED_PROCESS | _NO_WINDOW if sys.platform == "win32" else 0,
         )
         return {"ok": True, "launched": path, "pid": proc.pid}
     except Exception as exc:
@@ -367,7 +395,7 @@ def is_protected_process(pid: int | None = None, name: str = "") -> str:
             target = (psutil.Process(pid).name() or "").strip().lower()
         except Exception:
             target = ""
-    if target and target in PROTECTED_PROCESSES:
+    if target and (target in PROTECTED_PROCESSES or f"{target}.exe" in PROTECTED_PROCESSES):
         return target
     return ""
 
@@ -380,12 +408,17 @@ def is_protected_service(name: str) -> str:
 
 def is_system_path(path: str) -> str:
     """Sistem klasörlerinde bir yolsa eşleşen kökü döndürür."""
-    try:
-        full = str(Path(path).expanduser().resolve()).lower()
-    except Exception:
-        full = str(path or "").lower()
+    raw = str(path or "").strip()
+    if sys.platform == "win32":
+        try:
+            full = str(Path(raw).expanduser().resolve()).lower()
+        except Exception:
+            full = raw.lower()
+    else:
+        full = raw.lower()
+    full_norm = full.replace("/", "\\").rstrip("\\")
     for root in SYSTEM_WRITE_ROOTS:
-        if full.startswith(root):
+        if full_norm == root or full_norm.startswith(root + "\\"):
             return root
     return ""
 
@@ -400,11 +433,11 @@ def service_control(name: str, action: str = "query") -> dict:
             "query": ["sc", "query", name],
         }
         if action == "restart":
-            subprocess.run(["sc", "stop", name], capture_output=True, timeout=15)
+            subprocess.run(["sc", "stop", name], check=False, capture_output=True, timeout=15, creationflags=_NO_WINDOW)
             time.sleep(2)
-            r = subprocess.run(["sc", "start", name], capture_output=True, text=True, timeout=15)
+            r = subprocess.run(["sc", "start", name], check=False, capture_output=True, text=True, timeout=15, creationflags=_NO_WINDOW)
         elif action in actions:
-            r = subprocess.run(actions[action], capture_output=True, text=True, timeout=15)
+            r = subprocess.run(actions[action], check=False, capture_output=True, text=True, timeout=15, creationflags=_NO_WINDOW)
         else:
             return {"ok": False, "error": f"Geçersiz eylem: {action}"}
         return {"ok": r.returncode == 0, "output": r.stdout[:2000], "action": action, "service": name}
@@ -414,6 +447,8 @@ def service_control(name: str, action: str = "query") -> dict:
 
 def installed_apps(search: str = "") -> dict:
     """Yüklü programları listeler (registry'den)."""
+    if winreg is None:
+        return {"ok": False, "error": "Registry yalnızca Windows'ta kullanılabilir"}
     try:
         apps = []
         keys = [
@@ -455,7 +490,7 @@ def http_get(url: str, headers: dict | None = None, timeout: int = 20) -> dict:
     try:
         import requests
         r = requests.get(url, headers=headers or {}, timeout=timeout)
-        ct = r.headers.get("content-type", "")
+        ct = r.headers.get("content-type", "").lower()
         if "json" in ct:
             try:
                 return {"ok": True, "status": r.status_code, "json": r.json()}
@@ -542,25 +577,33 @@ def web_scrape(url: str, selector: str = "", timeout: int = 20) -> dict:
 # 6. WINDOWS REGISTRY
 # ---------------------------------------------------------------------------
 
-_HIVE_MAP = {
-    "HKEY_LOCAL_MACHINE": winreg.HKEY_LOCAL_MACHINE,
-    "HKLM": winreg.HKEY_LOCAL_MACHINE,
-    "HKEY_CURRENT_USER": winreg.HKEY_CURRENT_USER,
-    "HKCU": winreg.HKEY_CURRENT_USER,
-    "HKEY_CLASSES_ROOT": winreg.HKEY_CLASSES_ROOT,
-    "HKCR": winreg.HKEY_CLASSES_ROOT,
-    "HKEY_USERS": winreg.HKEY_USERS,
-    "HKU": winreg.HKEY_USERS,
-}
+_HIVE_MAP = (
+    {
+        "HKEY_LOCAL_MACHINE": winreg.HKEY_LOCAL_MACHINE,
+        "HKLM": winreg.HKEY_LOCAL_MACHINE,
+        "HKEY_CURRENT_USER": winreg.HKEY_CURRENT_USER,
+        "HKCU": winreg.HKEY_CURRENT_USER,
+        "HKEY_CLASSES_ROOT": winreg.HKEY_CLASSES_ROOT,
+        "HKCR": winreg.HKEY_CLASSES_ROOT,
+        "HKEY_USERS": winreg.HKEY_USERS,
+        "HKU": winreg.HKEY_USERS,
+    }
+    if winreg is not None
+    else {}
+)
 
-_TYPE_MAP = {
-    "REG_SZ": winreg.REG_SZ,
-    "REG_DWORD": winreg.REG_DWORD,
-    "REG_QWORD": winreg.REG_QWORD,
-    "REG_EXPAND_SZ": winreg.REG_EXPAND_SZ,
-    "REG_MULTI_SZ": winreg.REG_MULTI_SZ,
-    "REG_BINARY": winreg.REG_BINARY,
-}
+_TYPE_MAP = (
+    {
+        "REG_SZ": winreg.REG_SZ,
+        "REG_DWORD": winreg.REG_DWORD,
+        "REG_QWORD": winreg.REG_QWORD,
+        "REG_EXPAND_SZ": winreg.REG_EXPAND_SZ,
+        "REG_MULTI_SZ": winreg.REG_MULTI_SZ,
+        "REG_BINARY": winreg.REG_BINARY,
+    }
+    if winreg is not None
+    else {}
+)
 
 
 def _split_hive(path: str):
@@ -577,6 +620,8 @@ def registry_read(path: str, value_name: str = "") -> dict:
     """Registry anahtarı veya değerini okur.
     path örn: 'HKCU\\Software\\MyApp'
     """
+    if winreg is None:
+        return {"ok": False, "error": "Registry yalnızca Windows'ta kullanılabilir"}
     try:
         hive, subkey = _split_hive(path)
         with winreg.OpenKey(hive, subkey, 0, winreg.KEY_READ) as k:
@@ -605,10 +650,12 @@ def registry_write(path: str, value_name: str, data, reg_type: str = "REG_SZ") -
     """Registry değeri yazar / günceller.
     reg_type: REG_SZ, REG_DWORD, REG_QWORD, REG_EXPAND_SZ, REG_BINARY
     """
+    if winreg is None:
+        return {"ok": False, "error": "Registry yalnızca Windows'ta kullanılabilir"}
     try:
         hive, subkey = _split_hive(path)
         dtype = _TYPE_MAP.get(reg_type.upper(), winreg.REG_SZ)
-        if dtype == winreg.REG_DWORD:
+        if dtype in (winreg.REG_DWORD, winreg.REG_QWORD):
             data = int(data)
         with winreg.CreateKeyEx(hive, subkey, 0, winreg.KEY_SET_VALUE) as k:
             winreg.SetValueEx(k, value_name, 0, dtype, data)
@@ -619,6 +666,8 @@ def registry_write(path: str, value_name: str, data, reg_type: str = "REG_SZ") -
 
 def registry_delete(path: str, value_name: str = "", delete_key: bool = False) -> dict:
     """Registry değer veya (boş) anahtarı siler."""
+    if winreg is None:
+        return {"ok": False, "error": "Registry yalnızca Windows'ta kullanılabilir"}
     try:
         hive, subkey = _split_hive(path)
         if delete_key:
@@ -673,7 +722,7 @@ def brightness_set(level: int) -> dict:
                 "powershell", "-NoProfile", "-Command",
                 f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{val})",
             ],
-            capture_output=True, text=True, timeout=10, creationflags=0x08000000,
+            check=False, capture_output=True, text=True, timeout=10, creationflags=_NO_WINDOW,
         )
         if ps.returncode != 0:
             return {"ok": False, "error": (ps.stderr or "Parlaklık ayarlanamadı (harici monitör olabilir)").strip()[:300]}

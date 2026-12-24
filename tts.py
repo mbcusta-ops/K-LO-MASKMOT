@@ -67,14 +67,14 @@ class Speaker:
             text = cut[: end + 1] if end > limit * 0.4 else cut.rstrip() + "…"
 
         now = time.time()
-        # Aynı cümleyi 4 saniye içinde ikinci kez söyleme (araç + arayüz çift çağırıyordu)
-        if text == self._last_text and now - self._last_said_at < 4.0:
-            return
-        self._last_text = text
-        self._last_said_at = now
-
         with self._lock:
+            # Aynı cümleyi 4 saniye içinde ikinci kez söyleme (araç + arayüz çift çağırıyordu)
+            if text == self._last_text and now - self._last_said_at < 4.0:
+                return
+            self._last_text = text
+            self._last_said_at = now
             self._stop.clear()
+            self._abort.clear()
             self._queue.put(text)
             # Tek tüketici: iki iş parçacığı aynı kuyruğu paylaşırsa ses iç içe geçip titriyordu.
             if self._worker_running:
@@ -130,26 +130,39 @@ class Speaker:
                 self.level = 0.0
 
     def _speak_once(self, text: str) -> None:
-        self._abort.clear()
-        path = self._synthesize(text)
+        if self._abort.is_set():
+            return
+        path, is_temp = self._synthesize(text)
         if not path or self._abort.is_set():
+            if is_temp and path:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
             return
         try:
             self._play(path, text)
         except Exception:
             pass
+        finally:
+            if is_temp:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
 
     # ---------------------------------------------------------------- synth
     def _cache_key(self, text: str) -> Path:
         model = str(self.cfg.get("tts_model", "voxcpm2"))
         voice = str(self.cfg.get("tts_voice", "default"))
-        digest = hashlib.sha1(f"{model}|{voice}|{text}".encode("utf-8")).hexdigest()[:16]
+        speed = str(self.cfg.get("tts_speed", 1.0))
+        digest = hashlib.sha1(f"{model}|{voice}|{speed}|{text}".encode("utf-8")).hexdigest()[:16]
         return CACHE_DIR / f"{digest}.wav"
 
-    def _synthesize(self, text: str) -> str | None:
+    def _synthesize(self, text: str) -> tuple[str | None, bool]:
         cached = self._cache_key(text)
         if cached.exists() and cached.stat().st_size > 1000:
-            return str(cached)
+            return str(cached), False
 
         api_path = self._synth_api(text)
         if api_path:
@@ -161,11 +174,11 @@ class Speaker:
                         os.remove(api_path)
                     except OSError:
                         pass
-                    return str(cached)
+                    return str(cached), False
             except OSError:
-                return api_path
+                return api_path, True
 
-        return self._synth_sapi(text)
+        return self._synth_sapi(text), True
 
     def _synth_api(self, text: str) -> str | None:
         base = str(self.cfg.get("base_url", "")).rstrip("/")
@@ -199,24 +212,34 @@ class Speaker:
         """Windows'un yerleşik sesi: API kapalıysa konuşmaya devam et."""
         fd, path = tempfile.mkstemp(suffix=".wav", dir=str(CACHE_DIR))
         os.close(fd)
+        safe_path = path.replace("'", "''")
         safe_text = text.replace("'", "''")
         script = (
             "Add-Type -AssemblyName System.Speech; "
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-            f"$s.SetOutputToWaveFile('{path}'); "
+            f"$s.SetOutputToWaveFile('{safe_path}'); "
             "$s.Rate = 1; "
             f"$s.Speak('{safe_text}'); $s.Dispose()"
         )
         try:
             proc = subprocess.run(
                 ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+                check=False,
                 capture_output=True,
                 timeout=90,
                 creationflags=0x08000000,
             )
         except Exception:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
             return None
         if proc.returncode != 0 or not Path(path).exists() or Path(path).stat().st_size < 1000:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
             return None
         return path
 
@@ -275,8 +298,6 @@ class Speaker:
             audio = np.clip(audio * max(0.0, min(1.5, volume)), -1.0, 1.0)
 
             last_err = ""
-            # Blok boyutunu PortAudio'ya bırak; yalnızca seviye ölçümü için parçalara böl.
-            chunk_frames = max(1024, int(rate * 0.10))
             for device in self._device_candidates():
                 try:
                     if device is None:
@@ -296,6 +317,8 @@ class Speaker:
                                 play_audio = audio.mean(axis=1, keepdims=True)
                         if target_rate != rate:
                             play_audio = _resample_audio(play_audio, rate, target_rate)
+                    # Blok boyutunu PortAudio'ya bırak; yalnızca seviye ölçümü için parçalara böl.
+                    chunk_frames = max(1024, int(target_rate * 0.10))
                     with sd.OutputStream(
                         samplerate=target_rate,
                         channels=play_channels,
@@ -322,8 +345,9 @@ class Speaker:
 
         # Son çare: Windows varsayılan oynatıcısı
         try:
+            safe_path = path.replace("'", "''")
             proc = subprocess.Popen(
-                ["powershell", "-NoProfile", "-c", f"(New-Object Media.SoundPlayer '{path}').PlaySync()"],
+                ["powershell", "-NoProfile", "-c", f"(New-Object Media.SoundPlayer '{safe_path}').PlaySync()"],
                 creationflags=0x08000000,
             )
             self._current_proc = proc
